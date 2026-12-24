@@ -273,7 +273,7 @@ function nyl(u, th, open) {
 }
 const TH0 = -TAU, TH1 = 15 * Math.PI, NT = 700 * (lowPower ? .8 : 1) | 0, NU = 235 * (lowPower ? .8 : 1) | 0;
 for (let i = 0; i < NT; i++) for (let j = 0; j < NU; j++) {
-  const th = TH0 + ((i + R3()) / NT) ** 1.35 * (TH1 - TH0), u = Math.min(1, (j + .2 + R3() * .6) / NU);
+  const th = TH0 + ((i + R3()) / NT) ** 1.35 * (TH1 - TH0), u = Math.min(1, ((j + .2 + R3() * .6) / NU) ** .62);
   const full = nyl(u, th, 1), bud = nyl(u, th, .5);
   const a = nyl(u + .004, th, 1), b = nyl(u, th + .012, 1);
   const n = unit(cross3(a.map((v, m) => v - full[m]), b.map((v, m) => v - full[m])));
@@ -282,7 +282,7 @@ for (let i = 0; i < NT; i++) for (let j = 0; j < NU; j++) {
   const rim = clamp((u - .955) / .045) * seam;
   const vein = 1 + Math.sin(th * 47 + u * 3) * .045 * u + (R3() - .5) * .05;
   const col = [lerp((178 + 30 * (1 - inner)) * dim, 232, rim * .55) * vein, lerp(4 * dim + u ** 5 * 24, 54, rim * .55), lerp(36 * dim + u ** 5 * 30, 74, rim * .55)];
-  pt(bud, full.map((v, m) => v - bud[m]), n, col, .7 + inner * 1.4, 2 + 1.4 * (1 - inner) ** 1.4);
+  pt(bud, full.map((v, m) => v - bud[m]), n, col, .7 + inner * 1.4, 2.3 + 2.3 * (1 - inner) ** 1.3);
 }
 /* Stem, thorns, sepals and leaves */
 const stemAt = h => [Math.sin(h * 2.6) * 14 * h, 48 - h * 410, Math.sin(h * 4) * 6 * h];
@@ -315,13 +315,18 @@ addEventListener('pointerup', () => lastX = null);
 addEventListener('pointercancel', () => lastX = null);
 addEventListener('pointermove', e => { if (lastX !== null) { spin += (e.clientX - lastX) * .012; lastX = e.clientX; } });
 cv.style.touchAction = 'none';
-function draw3D(t) {
-  const sc = Math.min(devicePixelRatio || 1, lowPower ? 1.35 : 2), bw = W * sc | 0, bh = H * sc | 0, s = performance.now() / 1000;
+let step = 1, slow = 0, before = 0;
+function drawCPU(t) {
+  const now = performance.now(), gap = now - before; before = now;
+  if (t > 1 && gap < 250) slow = slow * .9 + gap * .1;
+  if (slow > 36 && step < 2) { step++; slow = 0; }
+  const sc = Math.min(devicePixelRatio || 1, lowPower ? 1 : 1.35), bw = W * sc | 0, bh = H * sc | 0, s = performance.now() / 1000;
   if (off.width !== bw || off.height !== bh) { off.width = bw; off.height = bh; img = og.createImageData(bw, bh); buf = new Uint32Array(img.data.buffer); zb = new Float32Array(bw * bh); }
   buf.fill(0); zb.fill(-1e9);
   const k = Math.min(W / 300, (H - 120) / 510), yaw = -s * .55, cy = Math.cos(yaw), sy = Math.sin(yaw), cp = Math.cos(.66), sp = Math.sin(.66);
   const open = ease((t - 2.8) / 3.8), pa = paper, breath = 1 + Math.sin(s * 1.7) * .012;
-  for (const q of P3) {
+  for (let n3 = 0; n3 < P3.length; n3 += step) {
+    const q = P3[n3];
     const v = clamp((t - q.d) / 2.4), m = v * v * v * (v * (v * 6 - 15) + 10);
     const X = (q.c[0] + q.o[0] * open) * breath, Y = q.c[1] + q.o[1] * open, Z = (q.c[2] + q.o[2] * open) * breath;
     const rx = X * cy + Z * sy, rz = Z * cy - X * sy, ry = Y * cp - rz * sp, depth = rz * cp + Y * sp, f = 800 / (800 - depth);
@@ -338,7 +343,7 @@ function draw3D(t) {
     const lt = lerp(1, light, cm);
     const gl = m > .5 ? spec : 0;
     const rgb = dew ? 0xfff6ecff : 0xff000000 | (Math.min(255, col[2] * lt + gl * .7) << 16) | (Math.min(255, col[1] * lt + gl * .55) << 8) | Math.min(255, col[0] * lt + gl);
-    const size = Math.max(1, q.size * f * k * sc + .5 | 0), x0 = px * sc | 0, y0 = py * sc | 0;
+    const size = Math.max(1, q.size * f * k * sc * (1.12 + (step - 1) * .28) + .5 | 0), x0 = px * sc | 0, y0 = py * sc | 0;
     if (x0 < 0 || y0 < 0 || x0 >= bw - size || y0 >= bh - size) continue;
     for (let j = 0; j < size; j++) for (let i = 0, o = (y0 + j) * bw + x0; i < size; i++, o++) if (depth > zb[o]) { zb[o] = depth; buf[o] = rgb; }
   }
@@ -349,6 +354,57 @@ function draw3D(t) {
   const lit = ease((t - 5) / 3);
   x.globalCompositeOperation = 'source-over'; x.drawImage(off, 0, 0, W, H);
   x.globalAlpha = 1; x.globalCompositeOperation = 'source-over';
+}
+/* GPU renderer: every point, full quality. Falls back to the CPU version */
+const glc = document.createElement('canvas'), gl = glc.getContext('webgl', { antialias: true });
+let prog, glBuf, U = {};
+function initGL() {
+  const vs = `attribute vec3 c,o,n,col; attribute vec4 e; attribute vec2 h;
+  uniform vec2 V; uniform vec4 pa; uniform float t,s,k,sc,open; varying vec3 rgb;
+  void main(){
+    float d=e.x, sx=e.z, sy=e.w, ph=h.x, v=clamp((t-d)/2.4,0.,1.), m=v*v*v*(v*(v*6.-15.)+10.);
+    vec3 P=c+o*open; float yaw=-s*.55, cy=cos(yaw), si=sin(yaw), cp=cos(.66), sp=sin(.66);
+    float rx=P.x*cy+P.z*si, rz=P.z*cy-P.x*si, ry=P.y*cp-rz*sp, depth=rz*cp+P.y*sp, f=800./(800.-depth);
+    float px=V.x*.5+rx*f*k, py=V.y*.495-(ry+98.)*f*k+sin(s*1.3)*9.;
+    float sw=sin(m*3.14159), an=ph+m*9.+t;
+    px=mix(pa.x+sx*pa.z,px,m)+cos(an)*sw*V.x*.25*sx; py=mix(pa.y+sy*pa.w,py,m)+sin(an)*sw*70.;
+    float nx=n.x*cy+n.z*si, nz=n.z*cy-n.x*si, ny=n.y*cp-nz*sp, vz=nz*cp+n.y*sp;
+    if(vz<0.){nx=-nx;ny=-ny;vz=-vz;}
+    float face=max(0.,-nx*.5+ny*.62+vz*.6), vel=pow(1.-min(1.,vz),3.);
+    float sheen=max(0.,1.-abs(mod(s*120.,700.)-250.-P.x-P.y)/90.)*.14;
+    float cm=clamp(m*1.6,0.,1.), light=mix(1.,.3+.8*face+vel*.24+sheen,cm), gloss=pow(face,16.)*.16*cm;
+    rgb=mix(vec3(.914,.875,.796),col/255.,cm)*light+gloss*vec3(1.,.55,.7);
+    if(m>=1. && ph<.025 && sin(s*3.+sx*60.)>.55) rgb=vec3(1.,.93,.96);
+    gl_Position=vec4(px/V.x*2.-1., 1.-py/V.y*2., -depth/600., 1.);
+    gl_PointSize=max(1.5, e.y*f*k*sc*1.12);
+  }`;
+  const fs = `precision mediump float; varying vec3 rgb;
+  void main(){ if(length(gl_PointCoord-.5)>.56) discard; gl_FragColor=vec4(rgb,1.); }`;
+  prog = gl.createProgram();
+  for (const [type, src] of [[gl.VERTEX_SHADER, vs], [gl.FRAGMENT_SHADER, fs]]) { const sh = gl.createShader(type); gl.shaderSource(sh, src); gl.compileShader(sh); gl.attachShader(prog, sh); }
+  gl.linkProgram(prog);
+  if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) return prog = null;
+  gl.useProgram(prog);
+  const data = new Float32Array(P3.length * 18);
+  P3.forEach((q, i) => data.set([...q.c, ...q.o, ...q.n, ...q.col, q.d, q.size, q.sx, q.sy, q.ph, 0], i * 18));
+  glBuf = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, glBuf); gl.bufferData(gl.ARRAY_BUFFER, data, gl.STATIC_DRAW);
+  [['c', 3, 0], ['o', 3, 3], ['n', 3, 6], ['col', 3, 9], ['e', 4, 12], ['h', 2, 16]].forEach(([name, size, at]) => {
+    const loc = gl.getAttribLocation(prog, name); gl.enableVertexAttribArray(loc); gl.vertexAttribPointer(loc, size, gl.FLOAT, false, 72, at * 4); });
+  for (const u of ['V', 'pa', 't', 's', 'k', 'sc', 'open']) U[u] = gl.getUniformLocation(prog, u);
+  gl.enable(gl.DEPTH_TEST);
+}
+if (gl) { initGL(); glc.addEventListener('webglcontextlost', () => prog = null); }
+function draw3D(t) {
+  if (!prog) return drawCPU(t);
+  const sc = Math.min(devicePixelRatio || 1, 2), bw = W * sc | 0, bh = H * sc | 0, s = performance.now() / 1000, k = Math.min(W / 300, (H - 120) / 510);
+  if (glc.width !== bw || glc.height !== bh) { glc.width = bw; glc.height = bh; }
+  gl.viewport(0, 0, bw, bh); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+  gl.uniform2f(U.V, W, H); gl.uniform4f(U.pa, paper.x, paper.y, paper.w, paper.h);
+  gl.uniform1f(U.t, t); gl.uniform1f(U.s, s % 3600); gl.uniform1f(U.k, k); gl.uniform1f(U.sc, sc); gl.uniform1f(U.open, ease((t - 2.8) / 3.8));
+  gl.drawArrays(gl.POINTS, 0, P3.length);
+  const gy = H * .495 - 155 * k, glow = x.createRadialGradient(W / 2, gy, 0, W / 2, gy, 210 * k);
+  glow.addColorStop(0, `rgba(190,20,60,${.3 * ease((t - 4) / 3)})`); glow.addColorStop(1, 'rgba(190,20,60,0)');
+  x.fillStyle = glow; x.fillRect(0, 0, W, H); x.drawImage(glc, 0, 0, W, H);
 }
 /* Original music-box melody */
 let beat = -1; const song = [659,0,784,880,0,784,659,587,523,0,587,659,784,0,659,0];
