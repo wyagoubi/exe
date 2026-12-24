@@ -34,19 +34,19 @@ const LOVE_LETTER_CONFIG = {
   recipient: "you",
   direction: "auto",              // "auto", "ltr" or "rtl" (Arabic)
   startPrompt: "Tap to begin",
-  envelopeText: ["To the most beautiful cow", "I've seen this year… just kidding"],
+  envelopeText: ["To the best cow", "I've met this year"],
   openingPrompt: "Open the letter",
   letter: [
-    "The most beautiful cow",
-    "I've seen this year.", "",
-    "Just kidding.", "",
-    "Express your feelings more,",
-    "and let's talk more,",
-    "without your excessive stupidity."
+    "You're the best cow",
+    "I've met this year.", "",
+    "Just express your feelings a little more,",
+    "and let's keep the sweet vibe in our talks.", "",
+    "Words are nice,",
+    "but you deserve flowers instead."
   ],
   signature: "",
   roseCaption: "",
-  continueLabel: "Next",
+  continueLabel: "Tap for flowers",
   replayLabel: "Replay",
   accentColor: "#a61938",
   paperColor: "#e9dfcb",
@@ -222,7 +222,7 @@ function layout() {
     if (lines.length * text.lh <= ph - 56) break;
   }
   let t = 0;
-  text.times = text.lines.map(l => { const a = l.map(ch => t += /[.!?؟…]/.test(ch) ? .4 : /[,،;:]/.test(ch) ? .22 : .055); t += .3; return a; });
+  text.times = text.lines.map(l => { if (l.join('').startsWith('Words')) t += 1.2; const a = l.map(ch => t += /[.!?؟…]/.test(ch) ? .4 : /[,،;:]/.test(ch) ? .22 : .055); t += .3; return a; });
   text.end = reduce ? 0 : t;
   
 }
@@ -256,6 +256,70 @@ function placeHit() {
 }
 function open() { $('hit').hidden = true; $('hint').className = ''; go('OPENING'); }
 $('mute').onclick = () => { muted = !muted; $('mute').textContent = muted ? 'Sound off' : 'Sound on'; };
+/* Bouquet of pixels: wrap, leaves, then buds that bloom */
+const bq = [], br = rng(61), heads = [], N = lowPower ? .65 : 1;
+function dot(g, o) { o.sx = br(); o.sy = br(); o.ph = br() * TAU; g.push(o); }
+const wrapDots = [], leafDots = [], ribbon = [];
+for (let i = 0; i < 19; i++) {
+  const r = Math.sqrt((i + .4) / 19) * 142, a = i * 2.4, head = { X: r * Math.cos(a), Z: r * Math.sin(a), Y: -112 + r * r / 250, dots: [], sx: 0, sy: 0, z: 0 };
+  const hue = br() * 26;
+  for (let j = 0; j < 320 * N; j++) {
+    const u = Math.sqrt(br()), th = br() * TAU, v = (u * 3.1 + th / TAU + i * .37) % 1, l = v > .84 ? 72 : v < .2 ? 24 : 40 + v * 12;
+    dot(head.dots, { dx: Math.cos(th) * u * 37, dy: Math.sin(th) * u * 33, col: `hsl(${350 + hue % 16},${v > .84 ? 90 : 76}%,${l + br() * 8}%)`, d: 2.4 + i * .05 + br() * .4 });
+  }
+  heads.push(head);
+}
+for (let i = 0; i < 3800 * N; i++) {
+  const h = br(), th = br() * TAU, neck = h > .78;
+  const rad = neck ? 34 + (h - .78) * 150 : 188 - 154 * Math.pow(h / .78, .8), y = -40 + h * 240 - (h < .2 ? Math.abs(Math.sin(th * 3)) * 32 * (1 - h * 5) : 0);
+  const l = 56 + Math.sin(th * 11 + h * 5) * 17 + br() * 16 + (h < .03 ? 20 : 0);
+  dot(wrapDots, { X: Math.cos(th) * rad, Z: Math.sin(th) * rad * .8, Y: y, col: `hsl(36,20%,${Math.min(96, l)}%)`, d: .2 + (1 - h) * 1.6 + br() * .3 });
+}
+for (let i = 0; i < 1100 * N; i++) {
+  const r = Math.sqrt(br()) * 172, th = br() * TAU;
+  dot(leafDots, { X: r * Math.cos(th), Z: r * Math.sin(th) * .85, Y: -80 + r * r / 600 + br() * 30, col: `hsl(130,32%,${14 + br() * 20}%)`, d: 1.5 + br() * .8 });
+}
+for (let i = 0; i < 420; i++) {
+  const u = i / 420 * TAU, part = i % 4, s = br();
+  const X = part < 2 ? (part ? 1 : -1) * (24 + Math.cos(u) * 24) : part === 2 ? -8 - s * 30 : 8 + s * 34;
+  const Y = part < 2 ? 142 + Math.sin(u) * 11 - Math.cos(u) * 3 : 144 + s * 55;
+  dot(ribbon, { X, Y, Z: 48, col: `hsl(40,55%,${58 + br() * 25}%)`, d: 2.2 + br() * .5 });
+}
+function drawBouquet(t) {
+  const k = Math.min(W / 405, (H - 150) / 430), cx = W / 2, cy = H * .46, yaw = Math.sin(now0 / 1900) * .42, c = Math.cos(yaw), s = Math.sin(yaw), p = paper;
+  const put = (q, tx, ty, size) => {
+    const m = ease((t - q.d) / 1.7), a = q.ph + m * 8 + t, sw = Math.sin(m * Math.PI);
+    x.globalAlpha = lerp(Math.max(.12, 1 - t * .3), 1, m); x.fillStyle = m > .45 ? q.col : C.paperColor;
+    x.fillRect(lerp(p.x + q.sx * p.w, tx, m) + Math.cos(a) * sw * W * .22 * q.sx, lerp(p.y + q.sy * p.h, ty, m) + Math.sin(a) * sw * 60, size, size);
+  };
+  const cloud = (list, side) => { for (const q of list) { const z = q.Z * c - q.X * s; if (side && (z >= 0) !== (side > 0)) continue;
+    put(q, cx + (q.X * c + q.Z * s) * k, cy + (q.Y + z * .34) * k, (list === wrapDots ? 4.6 : 3.4) * k); } };
+  cloud(wrapDots, -1); cloud(leafDots, 0);
+  for (const h of heads) { h.z = h.Z * c - h.X * s; h.sx = h.X * c + h.Z * s; h.sy = h.Y + h.z * .34; }
+  heads.sort((a, b) => a.z - b.z);
+  const open = ease((t - 4.2) / 2.6);
+  for (const h of heads) {
+    const hx = cx + h.sx * k, hy = cy + h.sy * k;
+    x.globalAlpha = open; x.fillStyle = '#7d0d20'; x.beginPath(); x.ellipse(hx, hy, 36 * k, 32 * k, 0, 0, TAU); x.fill();
+    for (const q of h.dots) put(q, cx + (h.sx + q.dx * lerp(.32, 1, open)) * k, cy + (h.sy + q.dy * lerp(.55, 1, open)) * k, 3 * k);
+    x.globalAlpha = open * .9; x.strokeStyle = '#ff8f9a'; x.lineWidth = 1.8 * k;
+    for (let j = 0; j < 11; j++) { const R = (35 - j * 2.9) * k, a = j * 2.4 + h.X; x.beginPath(); x.ellipse(hx + Math.cos(a) * 2 * k, hy + Math.sin(a) * 2 * k, R, R * .86, 0, a, a + 1.9); x.stroke(); }
+  }
+  x.globalAlpha = .58 * ease((t - 2) / 1.5); x.fillStyle = '#d9d2c5'; x.beginPath();
+  [[-160,22],[-120,42],[-60,22],[0,62],[60,22],[120,42],[160,22],[36,130],[64,196],[-64,196],[-36,130]].forEach((v, i) => x[i ? 'lineTo' : 'moveTo'](cx + v[0] * k, cy + v[1] * k)); x.fill(); x.globalAlpha = 1;
+  cloud(wrapDots, 1); cloud(ribbon, 0);
+  x.fillStyle = '#fff6e4';
+  for (let i = 0; i < 90; i++) {
+    const q = wrapDots[i * 29 % wrapDots.length], a = Math.max(0, Math.sin(now0 / 420 + q.ph * 5)) ** 6 * clamp(t - 1), z = (3 + q.sy * 7) * a;
+    const px = i % 2 ? q.sx * W : cx + q.X * k * 1.1, py = i % 2 ? q.sy * H : cy + (q.Y - q.sx * 90) * k;
+    x.globalAlpha = a; x.fillRect(px - z, py, z * 2, 1); x.fillRect(px, py - z, 1, z * 2);
+  }
+  x.globalAlpha = 1;
+}
+/* Original music-box melody */
+let beat = -1; const song = [659,0,784,880,0,784,659,587,523,0,587,659,784,0,659,0];
+function music(t) { const b = t / .36 | 0; if (b === beat) return; beat = b; const f = song[b % 16]; if (f) tone(f, 1.1, .05); if (b % 4 === 0) tone([131,175,110,196][(b / 4 | 0) % 4], 1.5, .06, 0, 'triangle'); }
+let now0 = 0;
 /* Drawing */
 function ring(cx, cy, u) {
   if (u <= 0 || u >= 1) return;
@@ -394,16 +458,12 @@ function frame(now) {
   } else {
     if (state === 'DISSOLVING') {
       if (t < 1.2) { x.globalAlpha = 1 - ease(t / 1.2); drawPaper(paper, text.end + 1); x.globalAlpha = 1; }
-      drawRose(t);
       if (t > 1.5) { state = 'ROSE_GROWING'; }
-    } else drawRose(t);
-    cue(.01, () => noise(5, 300, 3500, .15)); cue(3, () => chime([440, 554, 659])); cue(5, () => chime([587, 740, 880]));
-    const k = Math.min(W * .95 / 340, (H - 130) / 560), ox = W / 2 - 200 * k, oy = (H - 130 - 600 * k) / 2 + 10;
-    ring(W / 2, oy + 160 * k, (t - 6.4) / 1.4);
-    if (t > 6) { x.fillStyle = '#fff1d0';
-      for (let i = 0; i < 70; i++) { const q = parts[i * 131 % parts.length], a = Math.max(0, Math.sin(now / 350 + q.ph * 3)) ** 8, z = 1 + a * 3;
-        x.globalAlpha = a * clamp(t - 6); x.fillRect(ox + q.x * k - z / 2, oy + q.y * k, z, 1); x.fillRect(ox + q.x * k, oy + q.y * k - z / 2, 1, z); }
-      x.globalAlpha = 1; }
+    } else drawBouquet(t);
+    if (state === 'DISSOLVING') drawBouquet(t);
+    now0 = now; music(time);
+    cue(.01, () => noise(4, 300, 3500, .14)); cue(5, () => chime([587, 740, 880]));
+    ring(W / 2, H * .4, (t - 6.6) / 1.4);
     if (state === 'ROSE_GROWING' && t > 7.8) { state = 'ROSE'; chime([523, 659, 784, 1047, 1319]); $('caption').className = 'on'; $('replay').hidden = false; }
   }
   prev = t;
