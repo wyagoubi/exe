@@ -46,7 +46,7 @@ const LOVE_LETTER_CONFIG = {
   ],
   signature: "",
   roseCaption: "",
-  continueLabel: "Tap for flowers",
+  continueLabel: "Tap for a rose",
   replayLabel: "Replay",
   accentColor: "#a61938",
   paperColor: "#e9dfcb",
@@ -256,65 +256,99 @@ function placeHit() {
 }
 function open() { $('hit').hidden = true; $('hint').className = ''; go('OPENING'); }
 $('mute').onclick = () => { muted = !muted; $('mute').textContent = muted ? 'Sound off' : 'Sound on'; };
-/* Bouquet of pixels: wrap, leaves, then buds that bloom */
-const bq = [], br = rng(61), heads = [], N = lowPower ? .65 : 1;
-function dot(g, o) { o.sx = br(); o.sy = br(); o.ph = br() * TAU; g.push(o); }
-const wrapDots = [], leafDots = [], ribbon = [];
-for (let i = 0; i < 19; i++) {
-  const r = Math.sqrt((i + .4) / 19) * 142, a = i * 2.4, head = { X: r * Math.cos(a), Z: r * Math.sin(a), Y: -112 + r * r / 250, dots: [], sx: 0, sy: 0, z: 0 };
-  const hue = br() * 26;
-  for (let j = 0; j < 320 * N; j++) {
-    const u = Math.sqrt(br()), th = br() * TAU, v = (u * 3.1 + th / TAU + i * .37) % 1, l = v > .84 ? 72 : v < .2 ? 24 : 40 + v * 12;
-    dot(head.dots, { dx: Math.cos(th) * u * 37, dy: Math.sin(th) * u * 33, col: `hsl(${350 + hue % 16},${v > .84 ? 90 : 76}%,${l + br() * 8}%)`, d: 2.4 + i * .05 + br() * .4 });
+/* True 3D particle bouquet with z-buffer and lighting */
+const P3 = [], R3 = rng(84), Q = lowPower ? .6 : 1;
+function pt(c, o, n, col, d, size) { P3.push({ c, o, n, col, d: d + R3() * .4, size, sx: R3(), sy: R3(), ph: R3() * TAU }); }
+const unit = v => { const l = Math.hypot(...v) || 1; return [v[0] / l, v[1] / l, v[2] / l]; };
+const cross3 = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+const NONE = [0, 0, 0];
+/* Rose head: parametric rose surface by Paul Nylander */
+function nyl(u, th, open) {
+  const phi = Math.PI / 2 * Math.exp(-th / (8 * Math.PI)) * open, mod = ((3.6 * th) % TAU + TAU) % TAU;
+  const X = 1 - .5 * (1.25 * (1 - mod / Math.PI) ** 2 - .25) ** 2;
+  const y = 1.95653 * u * u * (1.27689 * u - 1) ** 2 * Math.sin(phi);
+  const lip = clamp((u - .72) / .28) ** 2, outer = clamp(1 - th / (9 * Math.PI)), wave = Math.sin(th * 11) * .018 * u ** 4;
+  const r = X * (u * Math.sin(phi) + y * Math.cos(phi)) + lip * .085 * (.3 + outer) * open, h = X * (u * Math.cos(phi) - y * Math.sin(phi)) - lip * .075 * (.3 + outer) * open + wave;
+  return [r * Math.sin(th) * 110, h * 110 + 48, r * Math.cos(th) * 110];
+}
+const TH0 = -TAU, TH1 = 15 * Math.PI, NT = 700 * (lowPower ? .8 : 1) | 0, NU = 235 * (lowPower ? .8 : 1) | 0;
+for (let i = 0; i < NT; i++) for (let j = 0; j < NU; j++) {
+  const th = TH0 + ((i + R3()) / NT) ** 1.35 * (TH1 - TH0), u = Math.min(1, (j + .2 + R3() * .6) / NU);
+  const full = nyl(u, th, 1), bud = nyl(u, th, .5);
+  const a = nyl(u + .004, th, 1), b = nyl(u, th + .012, 1);
+  const n = unit(cross3(a.map((v, m) => v - full[m]), b.map((v, m) => v - full[m])));
+  const inner = clamp((th - TH0) / (TH1 - TH0)), turn = 3.6 * th / TAU, seam = Math.min(1, (.5 - Math.abs(turn - Math.floor(turn) - .5)) * 9);
+  const dim = (.42 + .72 * u * u) * (.68 + .32 * seam) * (Math.floor(turn) & 1 ? 1.14 : .9);
+  const rim = clamp((u - .955) / .045) * seam;
+  const vein = 1 + Math.sin(th * 47 + u * 3) * .045 * u + (R3() - .5) * .05;
+  const col = [lerp((178 + 30 * (1 - inner)) * dim, 232, rim * .55) * vein, lerp(4 * dim + u ** 5 * 24, 54, rim * .55), lerp(36 * dim + u ** 5 * 30, 74, rim * .55)];
+  pt(bud, full.map((v, m) => v - bud[m]), n, col, .7 + inner * 1.4, 2 + 1.4 * (1 - inner) ** 1.4);
+}
+/* Stem, thorns, sepals and leaves */
+const stemAt = h => [Math.sin(h * 2.6) * 14 * h, 48 - h * 410, Math.sin(h * 4) * 6 * h];
+for (let i = 0; i < 10000; i++) {
+  const h = R3(), a = R3() * TAU, p = stemAt(h), thorn = i < 250, T = (i / 50 | 0) * 2.4;
+  const hh = thorn ? .18 + (i / 50 | 0) * .16 : h, e = thorn ? R3() : 0, q = stemAt(hh), ang = thorn ? T : a, R = thorn ? 5 + e * 9 : 5.2;
+  pt([q[0] + Math.cos(ang) * R, q[1] + e * 5, q[2] + Math.sin(ang) * R], NONE, [Math.cos(ang), 0, Math.sin(ang)], [52, 112, 54], .3 + hh * 1.3, 2.2);
+}
+function blade(from, dir, len, wid, droop, count, delay) {
+  const d = unit(dir), side = unit(cross3(d, [0, 1, 0])), up = cross3(side, d);
+  for (let i = 0; i < count; i++) {
+    const u = R3(), v = R3() * 2 - 1, w = Math.sin(Math.PI * u ** .8) * wid * (1 - .1 * ((u * 14) % 1));
+    const vein = Math.abs(v) < .06 || Math.abs((u * 7 - Math.abs(v) * 2.2 + 9) % 1) < .09, lift = Math.abs(v) * w * .35 - droop * u * u;
+    pt(from.map((f, m) => f + d[m] * u * len + side[m] * v * w + up[m] * lift), NONE, unit(up.map((q, m) => q - side[m] * v * .35)),
+      vein ? [128, 178, 104] : [34 + u * 20, 96 + u * 30 - Math.abs(v) * 24, 46], delay + u * .5, 2.1);
   }
-  heads.push(head);
 }
-for (let i = 0; i < 3800 * N; i++) {
-  const h = br(), th = br() * TAU, neck = h > .78;
-  const rad = neck ? 34 + (h - .78) * 150 : 188 - 154 * Math.pow(h / .78, .8), y = -40 + h * 240 - (h < .2 ? Math.abs(Math.sin(th * 3)) * 32 * (1 - h * 5) : 0);
-  const l = 56 + Math.sin(th * 11 + h * 5) * 17 + br() * 16 + (h < .03 ? 20 : 0);
-  dot(wrapDots, { X: Math.cos(th) * rad, Z: Math.sin(th) * rad * .8, Y: y, col: `hsl(36,20%,${Math.min(96, l)}%)`, d: .2 + (1 - h) * 1.6 + br() * .3 });
+for (const [h, sx, sz] of [[.45, -1, .5], [.66, 1, .3]]) {
+  const p = stemAt(h), tip = [p[0] + sx * 34, p[1] + 16, p[2] + sz * 18];
+  for (let i = 0; i < 300; i++) { const u = R3(); pt(p.map((v, m) => lerp(v, tip[m], u)), NONE, [0, .4, 1], [52, 112, 54], 1.4, 2.4); }
+  blade(tip, [sx, .25, sz], 70, 25, 16, 2600, 1.6);
+  blade(tip, [sx * .25, .5, 1], 48, 18, 10, 1500, 1.8);
+  blade(tip, [sx * .35, .2, -1], 48, 18, 10, 1500, 1.8);
 }
-for (let i = 0; i < 1100 * N; i++) {
-  const r = Math.sqrt(br()) * 172, th = br() * TAU;
-  dot(leafDots, { X: r * Math.cos(th), Z: r * Math.sin(th) * .85, Y: -80 + r * r / 600 + br() * 30, col: `hsl(130,32%,${14 + br() * 20}%)`, d: 1.5 + br() * .8 });
-}
-for (let i = 0; i < 420; i++) {
-  const u = i / 420 * TAU, part = i % 4, s = br();
-  const X = part < 2 ? (part ? 1 : -1) * (24 + Math.cos(u) * 24) : part === 2 ? -8 - s * 30 : 8 + s * 34;
-  const Y = part < 2 ? 142 + Math.sin(u) * 11 - Math.cos(u) * 3 : 144 + s * 55;
-  dot(ribbon, { X, Y, Z: 48, col: `hsl(40,55%,${58 + br() * 25}%)`, d: 2.2 + br() * .5 });
-}
-function drawBouquet(t) {
-  const k = Math.min(W / 405, (H - 150) / 430), cx = W / 2, cy = H * .46, yaw = Math.sin(now0 / 1900) * .42, c = Math.cos(yaw), s = Math.sin(yaw), p = paper;
-  const put = (q, tx, ty, size) => {
-    const m = ease((t - q.d) / 1.7), a = q.ph + m * 8 + t, sw = Math.sin(m * Math.PI);
-    x.globalAlpha = lerp(Math.max(.12, 1 - t * .3), 1, m); x.fillStyle = m > .45 ? q.col : C.paperColor;
-    x.fillRect(lerp(p.x + q.sx * p.w, tx, m) + Math.cos(a) * sw * W * .22 * q.sx, lerp(p.y + q.sy * p.h, ty, m) + Math.sin(a) * sw * 60, size, size);
-  };
-  const cloud = (list, side) => { for (const q of list) { const z = q.Z * c - q.X * s; if (side && (z >= 0) !== (side > 0)) continue;
-    put(q, cx + (q.X * c + q.Z * s) * k, cy + (q.Y + z * .34) * k, (list === wrapDots ? 4.6 : 3.4) * k); } };
-  cloud(wrapDots, -1); cloud(leafDots, 0);
-  for (const h of heads) { h.z = h.Z * c - h.X * s; h.sx = h.X * c + h.Z * s; h.sy = h.Y + h.z * .34; }
-  heads.sort((a, b) => a.z - b.z);
-  const open = ease((t - 4.2) / 2.6);
-  for (const h of heads) {
-    const hx = cx + h.sx * k, hy = cy + h.sy * k;
-    x.globalAlpha = open; x.fillStyle = '#7d0d20'; x.beginPath(); x.ellipse(hx, hy, 36 * k, 32 * k, 0, 0, TAU); x.fill();
-    for (const q of h.dots) put(q, cx + (h.sx + q.dx * lerp(.32, 1, open)) * k, cy + (h.sy + q.dy * lerp(.55, 1, open)) * k, 3 * k);
-    x.globalAlpha = open * .9; x.strokeStyle = '#ff8f9a'; x.lineWidth = 1.8 * k;
-    for (let j = 0; j < 11; j++) { const R = (35 - j * 2.9) * k, a = j * 2.4 + h.X; x.beginPath(); x.ellipse(hx + Math.cos(a) * 2 * k, hy + Math.sin(a) * 2 * k, R, R * .86, 0, a, a + 1.9); x.stroke(); }
+for (let i = 0; i < 5; i++) { const a = i / 5 * TAU; blade([0, 45, 0], [Math.cos(a), .1, Math.sin(a)], 66, 10, 30, 700, 2); }
+const off = document.createElement('canvas'), og = off.getContext('2d');
+let img, buf, zb, spin = 0, lastX = null;
+addEventListener('pointerdown', e => lastX = e.clientX);
+addEventListener('pointerup', () => lastX = null);
+addEventListener('pointercancel', () => lastX = null);
+addEventListener('pointermove', e => { if (lastX !== null) { spin += (e.clientX - lastX) * .012; lastX = e.clientX; } });
+cv.style.touchAction = 'none';
+function draw3D(t) {
+  const sc = Math.min(devicePixelRatio || 1, lowPower ? 1.35 : 2), bw = W * sc | 0, bh = H * sc | 0, s = performance.now() / 1000;
+  if (off.width !== bw || off.height !== bh) { off.width = bw; off.height = bh; img = og.createImageData(bw, bh); buf = new Uint32Array(img.data.buffer); zb = new Float32Array(bw * bh); }
+  buf.fill(0); zb.fill(-1e9);
+  const k = Math.min(W / 300, (H - 120) / 510), yaw = -s * .55, cy = Math.cos(yaw), sy = Math.sin(yaw), cp = Math.cos(.66), sp = Math.sin(.66);
+  const open = ease((t - 2.8) / 3.8), pa = paper, breath = 1 + Math.sin(s * 1.7) * .012;
+  for (const q of P3) {
+    const v = clamp((t - q.d) / 2.4), m = v * v * v * (v * (v * 6 - 15) + 10);
+    const X = (q.c[0] + q.o[0] * open) * breath, Y = q.c[1] + q.o[1] * open, Z = (q.c[2] + q.o[2] * open) * breath;
+    const rx = X * cy + Z * sy, rz = Z * cy - X * sy, ry = Y * cp - rz * sp, depth = rz * cp + Y * sp, f = 800 / (800 - depth);
+    let px = W / 2 + rx * f * k, py = H * .495 - (ry + 98) * f * k + Math.sin(s * 1.3) * 9;
+    if (m < 1) { const sw = Math.sin(m * Math.PI), an = q.ph + m * 9 + t;
+      px = lerp(pa.x + q.sx * pa.w, px, m) + Math.cos(an) * sw * W * .25 * q.sx; py = lerp(pa.y + q.sy * pa.h, py, m) + Math.sin(an) * sw * 70; }
+    const nx = q.n[0] * cy + q.n[2] * sy, nz = q.n[2] * cy - q.n[0] * sy;
+    let ny = q.n[1] * cp - nz * sp, vz = nz * cp + q.n[1] * sp, vx = nx;
+    if (vz < 0) { vx = -vx; ny = -ny; vz = -vz; }
+    const face = Math.max(0, -vx * .5 + ny * .62 + vz * .6), spec = face ** 16 * 40, velvet = (1 - Math.min(1, vz)) ** 3;
+    const sheen = Math.max(0, 1 - Math.abs(((s * 120) % 700) - 250 - X - Y) / 90) * .14;
+    const light = .3 + .8 * face + velvet * .24 + sheen, dew = m >= 1 && q.ph < .004 && Math.sin(s * 3 + q.sx * 60) > .55;
+    const cm = clamp(m * 1.6), col = [lerp(233, q.col[0], cm), lerp(223, q.col[1], cm), lerp(203, q.col[2], cm)];
+    const lt = lerp(1, light, cm);
+    const gl = m > .5 ? spec : 0;
+    const rgb = dew ? 0xfff6ecff : 0xff000000 | (Math.min(255, col[2] * lt + gl * .7) << 16) | (Math.min(255, col[1] * lt + gl * .55) << 8) | Math.min(255, col[0] * lt + gl);
+    const size = Math.max(1, q.size * f * k * sc + .5 | 0), x0 = px * sc | 0, y0 = py * sc | 0;
+    if (x0 < 0 || y0 < 0 || x0 >= bw - size || y0 >= bh - size) continue;
+    for (let j = 0; j < size; j++) for (let i = 0, o = (y0 + j) * bw + x0; i < size; i++, o++) if (depth > zb[o]) { zb[o] = depth; buf[o] = rgb; }
   }
-  x.globalAlpha = .58 * ease((t - 2) / 1.5); x.fillStyle = '#d9d2c5'; x.beginPath();
-  [[-160,22],[-120,42],[-60,22],[0,62],[60,22],[120,42],[160,22],[36,130],[64,196],[-64,196],[-36,130]].forEach((v, i) => x[i ? 'lineTo' : 'moveTo'](cx + v[0] * k, cy + v[1] * k)); x.fill(); x.globalAlpha = 1;
-  cloud(wrapDots, 1); cloud(ribbon, 0);
-  x.fillStyle = '#fff6e4';
-  for (let i = 0; i < 90; i++) {
-    const q = wrapDots[i * 29 % wrapDots.length], a = Math.max(0, Math.sin(now0 / 420 + q.ph * 5)) ** 6 * clamp(t - 1), z = (3 + q.sy * 7) * a;
-    const px = i % 2 ? q.sx * W : cx + q.X * k * 1.1, py = i % 2 ? q.sy * H : cy + (q.Y - q.sx * 90) * k;
-    x.globalAlpha = a; x.fillRect(px - z, py, z * 2, 1); x.fillRect(px, py - z, 1, z * 2);
-  }
-  x.globalAlpha = 1;
+  og.putImageData(img, 0, 0);
+  const gy = H * .495 - 155 * k, glow = x.createRadialGradient(W / 2, gy, 0, W / 2, gy, 210 * k);
+  glow.addColorStop(0, `rgba(190,20,60,${.3 * ease((t - 4) / 3) * (1 + Math.sin(s * 1.4) * .15)})`); glow.addColorStop(1, 'rgba(190,20,60,0)');
+  x.fillStyle = glow; x.fillRect(0, 0, W, H);
+  const lit = ease((t - 5) / 3);
+  x.globalCompositeOperation = 'source-over'; x.drawImage(off, 0, 0, W, H);
+  x.globalAlpha = 1; x.globalCompositeOperation = 'source-over';
 }
 /* Original music-box melody */
 let beat = -1; const song = [659,0,784,880,0,784,659,587,523,0,587,659,784,0,659,0];
@@ -380,26 +414,37 @@ function drawEnvelope(open, rise, alpha, drop, sealT) {
   }
   x.restore();
 }
+let touch = { x: -999, y: -999, at: -9e9 };
+addEventListener('pointerdown', e => touch = { x: e.clientX, y: e.clientY, at: performance.now() });
+addEventListener('pointermove', e => { if (e.buttons) touch = { x: e.clientX, y: e.clientY, at: performance.now() }; });
 function drawRose(t) {
-  const k = Math.min(W * .95 / 340, (H - 130) / 560), ox = W / 2 - 200 * k, oy = (H - 130 - 600 * k) / 2 + 10;
-  const p = paper;
-  if (t > 8 && roseCache && roseCache.key === W + 'x' + H) { x.drawImage(roseCache.c, 0, 0, W, H); return; }
-  const paint = g => {
-    for (const q of parts) {
-      const m = ease((t - q.d) / 1.8), intro = state === 'INTRO', an = q.sx * TAU + t * (1.6 - q.sy), rad = (.15 + q.sy) * Math.max(W, H) * .55;
-      const px = intro ? W / 2 + Math.cos(an) * rad : p.x + q.sx * p.w, py = intro ? H / 2 + Math.sin(an) * rad * .7 : p.y + q.sy * p.h;
-      const loose = Math.sin(m * Math.PI) * 18 + (1 - m) * ease(t) * 12;
-      g.globalAlpha = intro ? lerp(.75, 1, m) : lerp(Math.max(.2, 1 - t * .25), 1, m);
-      g.fillStyle = m > .45 ? q.col : intro ? (q.sx > .5 ? '#ff7d95' : C.paperColor) : C.paperColor;
-      const sw = Math.sin(m * Math.PI), sa = q.ph + m * 9 + t;
-      g.fillRect(lerp(px, ox + q.x * k, m) + Math.sin(q.ph + t) * loose * .3 + Math.cos(sa) * sw * W * .28 * q.sx, lerp(py, oy + q.y * k, m) + Math.sin(sa) * sw * 70, q.s * k, q.s * k);
-    }
-    g.globalAlpha = 1;
-  };
-  if (t > 8) {
-    const [c, g] = layer(cv.width, cv.height); g.scale(cv.width / W, cv.height / H); paint(g);
-    roseCache = { c, key: W + 'x' + H }; x.drawImage(c, 0, 0, W, H);
-  } else paint(x);
+  const k = Math.min(W * .95 / 340, (H - 130) / 560), ox = W / 2 - 200 * k, oy = (H - 130 - 600 * k) / 2 + 10, p = paper, n = performance.now(), s = n / 1000;
+  const open = ease((t - 3.4) / 3.6), push = Math.max(0, 1 - (n - touch.at) / 1200), wave = (s * 170) % 900 - 150;
+  const flies = front => { for (let i = 0; i < 90; i++) {
+    const h = (i / 90 + s * .05) % 1, a = i * .7 + s * 1.4 + h * 9, z = Math.sin(a);
+    if ((z > 0) !== front) continue;
+    x.globalAlpha = Math.sin(h * Math.PI) * clamp(t - 3) * (front ? .9 : .35); x.fillStyle = i % 3 ? '#ffd9a0' : '#ff6f91';
+    const R = (70 + 95 * Math.sin(h * Math.PI)) * k; x.fillRect(W / 2 + Math.cos(a) * R, oy + (590 - h * 540) * k + z * 22 * k, 2 + z, 2 + z);
+  } x.globalAlpha = 1; };
+  flies(false);
+  for (const q of parts) {
+    const m = ease((t - q.d) / 1.8), sway = Math.sin(s * 1.1) * 9 * ((590 - q.y) / 500) ** 2;
+    let qx = q.x, qy = q.y;
+    if (q.y < 290) { const sc = lerp(.4, 1, open) * (1 + Math.sin(s * 2) * .018); qx = 200 + (q.x - 200) * sc; qy = 240 + (q.y - 240) * sc; }
+    let tx = ox + (qx + sway) * k, ty = oy + qy * k;
+    if (push) { const dx = tx - touch.x, dy = ty - touch.y, d = Math.hypot(dx, dy) || 1, f = Math.max(0, 1 - d / 110) * push * 70; tx += dx / d * f; ty += dy / d * f; }
+    const sw = Math.sin(m * Math.PI), an = q.ph + m * 9 + t, shine = m > .95 && Math.abs(q.x + q.y - wave) < 16;
+    x.globalAlpha = lerp(Math.max(.2, 1 - t * .25), 1, m);
+    x.fillStyle = shine ? '#ffc4cd' : m > .45 ? q.col : C.paperColor;
+    x.fillRect(lerp(p.x + q.sx * p.w, tx, m) + Math.cos(an) * sw * W * .28 * q.sx, lerp(p.y + q.sy * p.h, ty, m) + Math.sin(an) * sw * 70, q.s * k, q.s * k);
+  }
+  flies(true);
+  for (let i = 0; i < 26; i++) {
+    const h = (s * (.07 + i % 5 * .012) + i * .137) % 1, px = W / 2 + Math.sin(i * 12.9) * 100 * k + Math.sin(s * 1.3 + i) * 30 + h * Math.sin(i) * 90, py = oy + (170 + h * 450) * k;
+    x.globalAlpha = Math.sin(h * Math.PI) * clamp((t - 6) / 1.5); x.fillStyle = i % 2 ? '#c0244a' : '#8e1232';
+    x.beginPath(); x.ellipse(px, py, 7 * k, 4.5 * k * Math.abs(Math.cos(s * 2 + i)) + 1, s + i, 0, TAU); x.fill();
+  }
+  x.globalAlpha = 1;
 }
 function frame(now) {
   const dt = Math.min((now - last) / 1000 || 0, .05); last = now; time += dt;
@@ -409,7 +454,7 @@ function frame(now) {
   const bloom = state === 'ROSE' || state === 'ROSE_GROWING';
   x.fillStyle = C.accentColor;
   drift.forEach((d, i) => {
-    if (!bloom && i > 5) return;
+    if (bloom || i > 5) return;
     const t = reduce ? 0 : now / 1000, px = d.x * W + Math.sin(t * .5 + d.p) * 18, py = ((d.y + t * d.v) % 1) * H;
     x.globalAlpha = bloom ? .55 : .25; x.beginPath(); x.ellipse(px, py, d.s, d.s * .6, d.p + t * .4, 0, TAU); x.fill();
   });
@@ -422,20 +467,20 @@ function frame(now) {
       x.globalAlpha = .3 + .3 * Math.sin(time * 2 + q.ph); x.fillStyle = '#ff7d95'; x.fillRect(W / 2 + Math.cos(an) * r, H / 2 + Math.sin(an) * r, 2, 2); }
     x.globalAlpha = 1;
   } else if (state === 'ASSEMBLING') {
-    cue(.01, () => noise(3, 200, 2800, .18)); cue(1, () => chime([392, 523, 659])); cue(3.1, () => { tone(70, .7, .25); chime([784, 1047]); });
+    cue(.01, () => noise(3, 200, 2800, .18)); cue(1, () => chime([392, 523, 659])); cue(3.1, () => chime([784, 1047]));
     const k = env.w / 620, cx = W / 2, cy = env.y + env.h / 2, R = Math.max(W, H) * .6;
-    x.globalCompositeOperation = t < 3 ? 'lighter' : 'source-over';
+    
     bits.forEach((b, i) => {
       const tx = env.x + b.x * k, ty = env.y + b.y * k, arm = i % 4 * TAU / 4;
-      const at = tt => { const m = ease((tt - b.d * 2) / 2.4), an = arm + b.sy * 1.4 + b.sx * 5 + tt * 2.6 * (1.2 - b.sx), r = (.06 + b.sx) * R * Math.min(1, tt);
+      const at = tt => { const v = clamp((tt - b.d * 2) / 2.4), m = v * v * v * (v * (v * 6 - 15) + 10), an = arm + b.sy * 1.4 + b.sx * 5 + tt * 2.6 * (1.2 - b.sx), r = (.06 + b.sx) * R * Math.min(1, tt);
         return [lerp(cx + Math.cos(an) * r, tx, m), lerp(cy + Math.sin(an) * r * .6, ty, m), m]; };
       const [px, py, m] = at(t), col = m > .7 ? b.col : ['#ff4f78', '#ffd9a0', '#f4eee2', '#c0264c'][i % 4];
+      if (m < .9) { x.fillStyle = col; for (let j = 1; j < 3; j++) { const q = at(t - j * .045); x.globalAlpha = .35 / j; x.fillRect(q[0], q[1], 2, 2); } }
       x.fillStyle = col; x.globalAlpha = 1; const z = 2 + m * (9 * k - 1);
       x.fillRect(px, py, z, z);
-      if (m < .9) for (let j = 1; j < 3; j++) { const q = at(t - j * .045); x.globalAlpha = .35 / j; x.fillRect(q[0], q[1], 2, 2); }
     });
     x.globalCompositeOperation = 'source-over'; x.globalAlpha = 1;
-    if (t > 3) { drawEnvelope(0, 0, ease((t - 3) / .5), 0, 0); ring(cx, cy, (t - 3) / .9); }
+    if (t > 3) { drawEnvelope(0, 0, ease((t - 3) / .5), 0, 0);  }
     if (t >= 4) { go('SEALED'); placeHit(); $('hint').textContent = C.openingPrompt; }
   } else if (state === 'SEALED') {
     drawEnvelope(0, 0, 1, 0, 0); $('hint').className = 'on';
@@ -459,11 +504,12 @@ function frame(now) {
     if (state === 'DISSOLVING') {
       if (t < 1.2) { x.globalAlpha = 1 - ease(t / 1.2); drawPaper(paper, text.end + 1); x.globalAlpha = 1; }
       if (t > 1.5) { state = 'ROSE_GROWING'; }
-    } else drawBouquet(t);
-    if (state === 'DISSOLVING') drawBouquet(t);
+    } else draw3D(t);
+    if (state === 'DISSOLVING') draw3D(t);
     now0 = now; music(time);
     cue(.01, () => noise(4, 300, 3500, .14)); cue(5, () => chime([587, 740, 880]));
-    ring(W / 2, H * .4, (t - 6.6) / 1.4);
+    const k = Math.min(W * .95 / 340, (H - 130) / 560), ry = (H - 130 - 600 * k) / 2 + 10 + 170 * k;
+     
     if (state === 'ROSE_GROWING' && t > 7.8) { state = 'ROSE'; chime([523, 659, 784, 1047, 1319]); $('caption').className = 'on'; $('replay').hidden = false; }
   }
   prev = t;
