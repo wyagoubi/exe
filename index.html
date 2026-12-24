@@ -3,19 +3,416 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<title>A letter for you</title>
-<link rel="stylesheet" href="style.css">
+<title>A letter</title>
+<style>html,body{margin:0;height:100%;overflow:hidden;background:#050505;color:#cfc6b4;font-family:ui-monospace,Menlo,Consolas,monospace}
+canvas{position:fixed;inset:0;width:100%;height:100%}
+button{font:inherit;color:inherit;background:none;border:0;cursor:pointer;-webkit-tap-highlight-color:transparent}
+button:focus-visible{outline:1px solid #cfc6b4;outline-offset:6px}
+[hidden]{display:none!important}
+#hit{position:fixed;padding:0}
+p{position:fixed;left:0;right:0;margin:0;padding:0 20px;text-align:center;pointer-events:none;opacity:0;transition:opacity 1s}
+p.on{opacity:.8}
+#hint{font-size:13px;letter-spacing:.06em}
+#caption{bottom:calc(72px + env(safe-area-inset-bottom));font:italic 17px Georgia,"Times New Roman",serif}
+.link{position:fixed;left:50%;transform:translateX(-50%);bottom:calc(20px + env(safe-area-inset-bottom));min-height:44px;padding:8px 18px;font-size:13px;text-decoration:underline;text-underline-offset:6px;white-space:nowrap}
+.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+#mute{position:fixed;z-index:2;right:8px;top:calc(8px + env(safe-area-inset-top));font-size:12px;min-height:44px;opacity:.7}</style>
 </head>
 <body>
 <canvas id="c" aria-hidden="true"></canvas>
 <button id="hit" hidden></button>
+<button id="mute">Sound on</button>
 <p id="hint" aria-hidden="true"></p>
 <p id="caption" dir="auto"></p>
 <button id="next" class="link" hidden></button>
 <button id="replay" class="link" hidden></button>
 <div id="sr" class="sr" aria-live="polite" dir="auto"></div>
 <noscript><p style="color:#e9dfcb;text-align:center">Please enable JavaScript to open this letter.</p></noscript>
-<script src="config.js"></script>
-<script src="script.js"></script>
+<script>
+// Edit your words here. Each item is one line; "" is a blank line.
+const LOVE_LETTER_CONFIG = {
+  recipient: "you",
+  direction: "auto",              // "auto", "ltr" or "rtl" (Arabic)
+  startPrompt: "Tap to begin",
+  envelopeText: ["To the most beautiful cow", "I've seen this year… just kidding"],
+  openingPrompt: "Open the letter",
+  letter: [
+    "The most beautiful cow",
+    "I've seen this year.", "",
+    "Just kidding.", "",
+    "Express your feelings more,",
+    "and let's talk more,",
+    "without your excessive stupidity."
+  ],
+  signature: "",
+  roseCaption: "",
+  continueLabel: "Next",
+  replayLabel: "Replay",
+  accentColor: "#a61938",
+  paperColor: "#e9dfcb",
+  backgroundColor: "#050505"
+};
+</script>
+<script>
+(() => {
+const C = LOVE_LETTER_CONFIG, $ = id => document.getElementById(id);
+const cv = $('c'), x = cv.getContext('2d'), TAU = Math.PI * 2;
+const reduce = false;
+let ac, muted = false, prev = 0, typedCount = 0;
+function tone(f, dur, vol = .08, when = 0, type = 'sine') {
+  if (!ac || muted) return;
+  const t = ac.currentTime + when, o = ac.createOscillator(), g = ac.createGain();
+  o.type = type; o.frequency.value = f; g.gain.setValueAtTime(.0001, t); g.gain.exponentialRampToValueAtTime(vol, t + .02); g.gain.exponentialRampToValueAtTime(.0001, t + dur);
+  o.connect(g).connect(ac.destination); o.start(t); o.stop(t + dur);
+}
+function noise(dur, f0, f1, vol) {
+  if (!ac || muted) return;
+  const n = ac.sampleRate * dur | 0, b = ac.createBuffer(1, n, ac.sampleRate), d = b.getChannelData(0);
+  for (let i = 0; i < n; i++) d[i] = (Math.random() * 2 - 1) * Math.sin(Math.PI * i / n);
+  const src = ac.createBufferSource(), fl = ac.createBiquadFilter(), g = ac.createGain(), t = ac.currentTime;
+  src.buffer = b; fl.type = 'bandpass'; fl.frequency.setValueAtTime(f0, t); fl.frequency.exponentialRampToValueAtTime(f1, t + dur); g.gain.value = vol;
+  src.connect(fl).connect(g).connect(ac.destination); src.start();
+}
+const chime = notes => notes.forEach((f, i) => tone(f, 1.6, .07, i * .16));
+const lowPower = (navigator.hardwareConcurrency || 4) <= 4;
+const clamp = v => Math.max(0, Math.min(1, v));
+const ease = v => { v = clamp(v); return v * v * (3 - 2 * v); };
+const lerp = (a, b, t) => a + (b - a) * t;
+const rng = s => () => { s = (s + 0x6D2B79F5) | 0; let t = Math.imul(s ^ (s >>> 15), 1 | s); t ^= t + Math.imul(t ^ (t >>> 7), 61 | t); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
+const layer = (w, h) => { const c = document.createElement('canvas'); c.width = w; c.height = h; return [c, c.getContext('2d')]; };
+const trace = (g, pts) => { g.beginPath(); pts.forEach((p, i) => i ? g.lineTo(...p) : g.moveTo(...p)); g.closePath(); };
+
+/* Envelope, drawn once in a 620x400 space */
+function textured(pts, base, seed, folds) {
+  const [c, g] = layer(620, 400), r = rng(seed);
+  trace(g, pts); g.clip(); g.fillStyle = '#24221f'; g.fillRect(0, 0, 620, 400);
+  for (let y = 0; y < 400; y += 4.6) for (let px = 0; px < 620; px += 3.8) {
+    const l = base + (r() - .5) * 85 + Math.sin(px * .05 + y * .02) * 8 - y * .04;
+    g.fillStyle = `rgb(${l},${l - 4},${l - 13})`;
+    g.fillRect(px + r(), y + r(), 1 + r() * 1.7, 1.4 + r() * 2.4);
+  }
+  for (const [a, b] of folds) {
+    for (const [off, col, w] of [[3, 'rgba(0,0,0,.6)', 6], [0, 'rgba(235,228,210,.6)', 1.5]]) {
+      g.strokeStyle = col; g.lineWidth = w; g.beginPath(); g.moveTo(a[0], a[1] + off); g.lineTo(b[0], b[1] + off); g.stroke();
+    }
+  }
+  return c;
+}
+const back = textured([[0,0],[620,0],[620,400],[0,400]], 65, 1, []);
+const front = textured([[0,0],[310,215],[620,0],[620,400],[0,400]], 138, 2,
+  [[[0,0],[310,215]], [[620,0],[310,215]], [[0,400],[255,184]], [[620,400],[365,184]]]);
+const flap = textured([[0,0],[620,0],[310,240]], 158, 3, [[[0,0],[310,240]], [[620,0],[310,240]]]);
+const inner = textured([[0,0],[620,0],[310,240]], 90, 4, []);
+
+/* Wax seal, 160x160 */
+const [seal, sg] = layer(160, 160);
+(() => {
+  const r = rng(9), pts = [];
+  for (let i = 0; i < 90; i++) { const t = i / 90 * TAU, n = 68 + Math.sin(t * 9) * 2.5 + (r() - .5) * 3; pts.push([80 + Math.cos(t) * n, 80 + Math.sin(t) * n]); }
+  const gr = sg.createRadialGradient(55, 45, 4, 80, 80, 85); gr.addColorStop(0, '#d0425c'); gr.addColorStop(.4, C.accentColor); gr.addColorStop(1, '#350611');
+  trace(sg, pts); sg.fillStyle = gr; sg.fill();
+  const el = (x0, y0, a, b, col, rot = 0) => { sg.beginPath(); sg.ellipse(x0, y0, a, b, rot, 0, TAU); sg.fillStyle = col; sg.fill(); };
+  for (const d of [-1, 1]) { el(80 + d * 40, 63, 19, 10, '#7a4a35', d * .35); el(80 + d * 40, 64, 11, 5, '#e8969f', d * .35); el(80 + d * 19, 39, 5, 14, '#e9d6a5', d * .5); }
+  el(80, 81, 34, 42, '#f4eee2'); el(64, 66, 14, 18, '#6d4030', .5);
+  for (const d of [-1, 1]) { el(80 + d * 15, 72, 5.5, 7, '#17100e'); el(80 + d * 15 - 2, 69, 2, 2, '#fff'); }
+  el(80, 107, 31, 21, '#eea3aa'); el(69, 105, 4, 6, '#8d3f4c', -.3); el(91, 105, 4, 6, '#8d3f4c', .3);
+  sg.strokeStyle = '#8d3f4c'; sg.lineWidth = 2.5; sg.beginPath(); sg.arc(80, 109, 12, .5, TAU / 2 - .5); sg.stroke();
+})();
+const crack = [[84,0],[76,45],[88,68],[73,90],[84,112],[78,160]];
+
+/* Rose: built from petal geometry, then sampled into particles. 400x600 space */
+const bez = (g, a) => { g.beginPath(); g.moveTo(a[0], a[1]); for (let i = 2; i < a.length; i += 6) g.bezierCurveTo(...a.slice(i, i + 6)); g.closePath(); };
+function petal(g, a, light, dark) {
+  g.save(); g.translate(200, 170);
+  const ys = a.filter((v, i) => i % 2), gr = g.createLinearGradient(0, Math.min(...ys), 0, Math.max(...ys) * .9);
+  gr.addColorStop(0, light); gr.addColorStop(1, dark);
+  bez(g, a); g.fillStyle = gr; g.fill(); g.strokeStyle = '#e0465f'; g.lineWidth = 3; g.stroke(); g.restore();
+}
+const parts = [], rr = rng(21);
+function sample(delay, draw) {
+  const [c, g] = layer(400, 600); draw(g);
+  const d = g.getImageData(0, 0, 400, 600).data, step = lowPower ? 4 : 3;
+  for (let y = 0; y < 600; y += step) for (let px = 0; px < 400; px += step) {
+    const i = (y * 400 + px) * 4;
+    if (d[i + 3] < 128) continue;
+    const k = .8 + rr() * .4;
+    parts.push({ x: px + rr() - .5, y: y + rr() - .5, col: `rgb(${d[i]*k|0},${d[i+1]*k|0},${d[i+2]*k|0})`,
+      d: delay(px, y) + rr() * .3, sx: rr(), sy: rr(), ph: rr() * TAU, s: step * (.65 + rr() * .3) });
+  }
+}
+sample((px, y) => .5 + (590 - y) / 360 * 1.7, g => {
+  g.strokeStyle = '#356b3c'; g.lineWidth = 9; g.lineCap = 'round';
+  g.beginPath(); g.moveTo(204, 590); g.bezierCurveTo(214, 470, 188, 360, 200, 255); g.stroke();
+  g.fillStyle = '#4b7c45';
+  for (const [y, s] of [[520,1],[455,-1],[360,1],[310,-1]]) trace(g, [[202, y],[202 + s * 13, y - 8],[202, y - 9]]), g.fill();
+});
+sample((px) => 2.1 + Math.abs(px - 200) / 110, g => {
+  const leaf = (px, py, ang, len) => {
+    g.save(); g.translate(px, py); g.rotate(ang);
+    const up = [], dn = [];
+    for (let i = 0; i <= 16; i++) { const u = i / 16, w = Math.sin(u * Math.PI) ** .8 * len * .31 * (i % 2 ? 1 : .9); up.push([u * len, -w]); dn.unshift([u * len, w]); }
+    trace(g, up.concat(dn)); const gr = g.createLinearGradient(0, -len * .3, 0, len * .3);
+    gr.addColorStop(0, '#5d9452'); gr.addColorStop(1, '#173a23'); g.fillStyle = gr; g.fill();
+    g.strokeStyle = '#8ab576'; g.lineWidth = 2; g.beginPath(); g.moveTo(0, 0); g.lineTo(len * .9, 0); g.stroke(); g.restore();
+  };
+  g.strokeStyle = '#356b3c'; g.lineWidth = 4;
+  for (const [a, b, c, d] of [[200,412,135,385],[197,470,265,450]]) { g.beginPath(); g.moveTo(a, b); g.lineTo(c, d); g.stroke(); }
+  leaf(140, 387, 3.3, 85); leaf(160, 395, -1.9, 57); leaf(165, 397, 1.9, 52);
+  leaf(260, 452, .1, 82); leaf(240, 456, -1.2, 57); leaf(240, 457, 1.4, 50);
+});
+sample((px, y) => 3.3 + rr() * .4, g => {
+  petal(g, [-60,20,-95,-70,-40,-115,5,-108,55,-118,100,-65,62,20,30,40,-30,40,-60,20], '#8e1232', '#2c040f');
+  petal(g, [-20,70,-110,55,-135,-10,-108,-55,-70,-62,-40,-20,-20,70], '#a3173a', '#3a0614');
+  petal(g, [20,70,110,55,138,-5,112,-52,72,-64,40,-20,20,70], '#96143a', '#330512');
+});
+sample((px, y) => 4.2 + Math.hypot(px - 200, y - 140) / 120, g => {
+  petal(g, [-66,0,-72,-75,-5,-95,20,-84,68,-80,82,-35,62,10,20,35,-30,35,-66,0], '#b51c42', '#3d0513');
+  g.lineCap = 'round';
+  for (let i = 0; i < 7; i++) {
+    const R = 52 - i * 7, a = i * 2.3;
+    g.beginPath(); g.ellipse(200 + Math.sin(a) * 4, 133 + i, R, R * .62, Math.sin(a) * .2, a, a + 4.6);
+    g.fillStyle = i % 2 ? '#4a0718' : '#7c0f2c'; g.fill();
+    g.strokeStyle = '#d93456'; g.lineWidth = 4; g.stroke();
+  }
+  petal(g, [-92,-25,-60,-40,-10,20,30,45,30,75,0,94,-10,92,-70,85,-100,30,-92,-25], '#c02247', '#43061a');
+  petal(g, [95,-32,65,-42,30,10,-25,48,-30,80,0,94,12,92,70,85,105,25,95,-32], '#ad1a3f', '#39050f');
+  petal(g, [-70,35,-30,55,30,58,72,30,65,80,30,100,0,100,-35,100,-65,75,-70,35], '#a5163a', '#2e040e');
+  g.fillStyle = '#2f5c34';
+  for (const [a, b] of [[152,292],[180,312],[224,310],[250,286]]) trace(g, [[188,258],[212,258],[a,b]]), g.fill();
+});
+let roseCache = null;
+
+/* Particles used to assemble the envelope */
+const bits = [];
+(() => {
+  const [c, g] = layer(620, 400); g.drawImage(front, 0, 0); g.globalCompositeOperation = 'destination-over'; g.drawImage(flap, 0, 0); g.drawImage(back, 0, 0);
+  const d = g.getImageData(0, 0, 620, 400).data, r = rng(5), st = lowPower ? 11 : 8;
+  for (let y = 2; y < 400; y += st) for (let px = 2; px < 620; px += st) { const i = (y * 620 + px) * 4; bits.push({ x: px, y, col: `rgb(${d[i]},${d[i+1]},${d[i+2]})`, sx: r(), sy: r(), d: r() * .4 }); }
+})();
+const [grain, gg] = layer(128, 128);
+(() => { const r = rng(7); for (let i = 0; i < 1300; i++) { gg.fillStyle = r() > .5 ? 'rgba(255,255,255,.08)' : 'rgba(90,65,35,.12)'; gg.fillRect(r() * 128, r() * 128, 1, 1); } })();
+const pr = rng(33), drift = Array.from({ length: 16 }, () => ({ x: pr(), y: pr(), s: 3 + pr() * 6, v: .008 + pr() * .018, p: pr() * TAU }));
+const specks = Array.from({ length: 50 }, () => [pr(), pr(), pr()]);
+
+/* Layout and text */
+let W, H, env, paper, small, text;
+const rtl = C.direction === 'rtl' || (C.direction !== 'ltr' && /[\u0590-\u08FF]/.test(C.letter.join('')));
+const full = [...C.letter, '', C.signature].join('\n');
+const graphemes = s => window.Intl && Intl.Segmenter ? Array.from(new Intl.Segmenter().segment(s), v => v.segment) : Array.from(s);
+function layout() {
+  W = innerWidth; H = innerHeight;
+  const dpr = Math.min(devicePixelRatio || 1, lowPower ? 1.5 : 2);
+  cv.width = W * dpr; cv.height = H * dpr; x.setTransform(dpr, 0, 0, dpr, 0, 0);
+  const ew = Math.min(W * (W < 700 ? .85 : .5), H * .8), eh = ew / 1.55;
+  env = { x: (W - ew) / 2, y: H * .47 - eh / 2, w: ew, h: eh };
+  const pw = Math.min(W * .9, 500), ph = Math.min(H - 100, 620);
+  paper = { x: (W - pw) / 2, y: Math.max(12, (H - 70 - ph) / 2), w: pw, h: ph };
+  for (let size = 21; size >= 8; size -= .5) {
+    x.font = `${size}px Georgia, "Times New Roman", serif`;
+    const lines = [], max = pw - 56;
+    for (const raw of full.split('\n')) {
+      let line = '';
+      for (const word of raw.split(' ')) {
+        const t = line ? line + ' ' + word : word;
+        if (line && x.measureText(t).width > max) { lines.push(line); line = word; } else line = t;
+      }
+      lines.push(line);
+    }
+    text = { size, lines: lines.map(graphemes), lh: size * 1.55 };
+    if (lines.length * text.lh <= ph - 56) break;
+  }
+  let t = 0;
+  text.times = text.lines.map(l => { const a = l.map(ch => t += /[.!?؟…]/.test(ch) ? .4 : /[,،;:]/.test(ch) ? .22 : .055); t += .3; return a; });
+  text.end = reduce ? 0 : t;
+  
+}
+
+/* State */
+let state, time, last = 0;
+function go(s) { state = s; time = 0; }
+function reset() {
+  go('START'); typedCount = 0;
+  for (const id of ['next', 'replay']) $(id).hidden = true;
+  placeHit();
+  $('caption').className = ''; $('hint').className = 'on'; $('hint').textContent = C.startPrompt; $('sr').textContent = '';
+}
+$('hit').setAttribute('aria-label', `${C.openingPrompt} (${C.recipient})`);
+$('hint').textContent = C.openingPrompt; $('next').textContent = C.continueLabel;
+$('replay').textContent = C.replayLabel; $('caption').textContent = C.roseCaption;
+$('hit').onclick = () => {
+  if (state === 'SEALED') return open();
+  if (state !== 'START') return;
+  try { ac = ac || new (window.AudioContext || window.webkitAudioContext)(); ac.resume(); } catch (e) {}
+  $('hit').hidden = true; $('hint').className = ''; go('ASSEMBLING');
+};
+$('next').onclick = () => { if (state !== 'LETTER') return; noise(2.5, 3000, 300, .18); chime([440, 554, 659]); $('next').hidden = true; $('sr').textContent = ''; go('DISSOLVING'); };
+$('replay').onclick = reset;
+
+function placeHit() {
+  const full = state === 'START';
+  Object.assign($('hit').style, { left: (full ? 0 : env.x) + 'px', top: (full ? 0 : env.y) + 'px', width: (full ? W : env.w) + 'px', height: (full ? H : env.h) + 'px' });
+  $('hit').hidden = !(full || state === 'SEALED');
+  $('hint').style.top = (full ? H * .5 : env.y + env.h + 26) + 'px';
+}
+function open() { $('hit').hidden = true; $('hint').className = ''; go('OPENING'); }
+$('mute').onclick = () => { muted = !muted; $('mute').textContent = muted ? 'Sound off' : 'Sound on'; };
+/* Drawing */
+function ring(cx, cy, u) {
+  if (u <= 0 || u >= 1) return;
+  x.fillStyle = '#ffd9a0'; x.globalAlpha = 1 - u;
+  for (let i = 0; i < 180; i++) { const a = i / 180 * TAU, r = ease(u) * Math.max(W, H) * .6 * (1 + (i % 5) * .04); x.fillRect(cx + Math.cos(a) * r, cy + Math.sin(a) * r, 3, 3); }
+  x.globalAlpha = 1;
+}
+function drawPaper(p, typed) {
+  x.fillStyle = C.paperColor; x.fillRect(p.x, p.y, p.w, p.h);
+  x.fillStyle = x.createPattern(grain, 'repeat'); x.fillRect(p.x, p.y, p.w, p.h);
+  x.strokeStyle = 'rgba(75,55,40,.45)'; x.lineWidth = 1;
+  for (const m of [9, 13]) x.strokeRect(p.x + m, p.y + m, p.w - m * 2, p.h - m * 2);
+  if (typed === null) return;
+  x.font = `${text.size}px Georgia, "Times New Roman", serif`; x.fillStyle = '#2b201c';
+  x.direction = rtl ? 'rtl' : 'ltr'; x.textAlign = rtl ? 'right' : 'left'; x.textBaseline = 'top';
+  const lx = rtl ? p.x + p.w - 28 : p.x + 28, top = p.y + Math.max(28, (p.h - text.lines.length * text.lh) / 2);
+  let cur = [lx, top];
+  text.lines.forEach((l, i) => {
+    const n = l.filter((c, j) => typed >= text.times[i][j]).length;
+    if (!n) return;
+    const s = l.slice(0, n).join(''), y = top + i * text.lh; x.fillText(s, lx, y);
+    cur = [lx + (rtl ? -1 : 1) * (x.measureText(s).width + 3), y];
+  });
+  if (typed < text.end && typed % 1 < .6) x.fillRect(cur[0], cur[1], 1.5, text.size);
+}
+function drawEnvelope(open, rise, alpha, drop, sealT) {
+  const { w, h } = env, ex = env.x, ey = env.y + drop;
+  x.save(); x.globalAlpha = alpha; x.drawImage(back, ex, ey, w, h);
+  const a = ease(open) * Math.PI, cs = Math.cos(a), fh = h * .6;
+  const drawFlap = () => {
+    const img = cs > 0 ? flap : inner, n = 30;
+    for (let i = 0; i < n; i++) {
+      const u = i / n, wide = w * (1 + Math.sin(a) * .1 * u);
+      x.drawImage(img, 0, u * 240, 620, 240 / n, ex - (wide - w) / 2, ey + u * fh * cs, wide, fh * cs / n + (cs < 0 ? -.6 : .6));
+    }
+  };
+  if (cs <= 0) drawFlap();
+  if (rise > 0) {
+    x.save(); x.beginPath(); x.rect(0, 0, W, ey + h - 2); x.clip();
+    drawPaper({ x: ex + w * .06, y: ey + h * .08 - rise * h * .65, w: w * .88, h: h * .88 }, null); x.restore();
+  }
+  x.drawImage(front, ex, ey, w, h);
+  if (cs > 0) drawFlap();
+  x.fillStyle = C.paperColor; x.fillRect(ex + w * .14, ey + h * .77, w * .72, h * .19);
+  x.fillStyle = '#4a1420'; x.textAlign = 'center'; x.textBaseline = 'middle'; x.direction = 'ltr';
+  C.envelopeText.forEach((l, i) => { x.font = `italic ${w * .036}px Georgia, serif`; x.fillText(l, ex + w / 2, ey + h * (.825 + i * .085), w * .68); });
+  if (sealT < 1.4) {
+    const pulse = reduce || sealT > 0 ? 1 + Math.sin(clamp(sealT / .35) * Math.PI) * .08 : 1 + Math.sin(time * 2) * .018;
+    const s = w * .24 * pulse, sx = env.x + w / 2 - s / 2, sy = ey + h * .56 - s / 2, k = s / 160, split = ease((sealT - .35) / .9);
+    for (const side of [-1, 1]) {
+      x.save(); x.globalAlpha = alpha * (1 - split); x.translate(sx + side * split * s * .22, sy + split * s * .08); x.scale(k, k);
+      trace(x, [[side < 0 ? 0 : 160, 0], ...crack, [side < 0 ? 0 : 160, 160]]); x.clip(); x.drawImage(seal, 0, 0); x.restore();
+    }
+    if (split > 0) {
+      const r = rng(77); x.fillStyle = C.accentColor; x.globalAlpha = 1 - split;
+      for (let i = 0; i < 220; i++) x.fillRect(sx + s * (.15 + r() * .7) + (r() - .5) * split * s, sy + s * (.2 + r() * .6) + (r() - .2) * split * s * .7, 2, 2);
+    }
+  }
+  x.restore();
+}
+function drawRose(t) {
+  const k = Math.min(W * .95 / 340, (H - 130) / 560), ox = W / 2 - 200 * k, oy = (H - 130 - 600 * k) / 2 + 10;
+  const p = paper;
+  if (t > 8 && roseCache && roseCache.key === W + 'x' + H) { x.drawImage(roseCache.c, 0, 0, W, H); return; }
+  const paint = g => {
+    for (const q of parts) {
+      const m = ease((t - q.d) / 1.8), intro = state === 'INTRO', an = q.sx * TAU + t * (1.6 - q.sy), rad = (.15 + q.sy) * Math.max(W, H) * .55;
+      const px = intro ? W / 2 + Math.cos(an) * rad : p.x + q.sx * p.w, py = intro ? H / 2 + Math.sin(an) * rad * .7 : p.y + q.sy * p.h;
+      const loose = Math.sin(m * Math.PI) * 18 + (1 - m) * ease(t) * 12;
+      g.globalAlpha = intro ? lerp(.75, 1, m) : lerp(Math.max(.2, 1 - t * .25), 1, m);
+      g.fillStyle = m > .45 ? q.col : intro ? (q.sx > .5 ? '#ff7d95' : C.paperColor) : C.paperColor;
+      const sw = Math.sin(m * Math.PI), sa = q.ph + m * 9 + t;
+      g.fillRect(lerp(px, ox + q.x * k, m) + Math.sin(q.ph + t) * loose * .3 + Math.cos(sa) * sw * W * .28 * q.sx, lerp(py, oy + q.y * k, m) + Math.sin(sa) * sw * 70, q.s * k, q.s * k);
+    }
+    g.globalAlpha = 1;
+  };
+  if (t > 8) {
+    const [c, g] = layer(cv.width, cv.height); g.scale(cv.width / W, cv.height / H); paint(g);
+    roseCache = { c, key: W + 'x' + H }; x.drawImage(c, 0, 0, W, H);
+  } else paint(x);
+}
+function frame(now) {
+  const dt = Math.min((now - last) / 1000 || 0, .05); last = now; time += dt;
+  x.globalAlpha = 1; x.fillStyle = C.backgroundColor; x.fillRect(0, 0, W, H);
+  x.fillStyle = '#8b857a';
+  for (const [a, b, c] of specks) { x.globalAlpha = .12 + c * .3; x.fillRect(a * W, b * H, 1 + c, 1 + c); }
+  const bloom = state === 'ROSE' || state === 'ROSE_GROWING';
+  x.fillStyle = C.accentColor;
+  drift.forEach((d, i) => {
+    if (!bloom && i > 5) return;
+    const t = reduce ? 0 : now / 1000, px = d.x * W + Math.sin(t * .5 + d.p) * 18, py = ((d.y + t * d.v) % 1) * H;
+    x.globalAlpha = bloom ? .55 : .25; x.beginPath(); x.ellipse(px, py, d.s, d.s * .6, d.p + t * .4, 0, TAU); x.fill();
+  });
+  x.globalAlpha = 1;
+  const speed = reduce ? 6 : 1, t = time * speed;
+  const cue = (at, fn) => { if (prev < at && t >= at) fn(); };
+  if (state !== frame.s) { prev = 0; frame.s = state; }
+  if (state === 'START') {
+    for (let i = 0; i < 160; i++) { const q = parts[i * 17 % parts.length], an = q.sx * TAU + time * .3, r = (.2 + q.sy) * W * .5;
+      x.globalAlpha = .3 + .3 * Math.sin(time * 2 + q.ph); x.fillStyle = '#ff7d95'; x.fillRect(W / 2 + Math.cos(an) * r, H / 2 + Math.sin(an) * r, 2, 2); }
+    x.globalAlpha = 1;
+  } else if (state === 'ASSEMBLING') {
+    cue(.01, () => noise(3, 200, 2800, .18)); cue(1, () => chime([392, 523, 659])); cue(3.1, () => { tone(70, .7, .25); chime([784, 1047]); });
+    const k = env.w / 620, cx = W / 2, cy = env.y + env.h / 2, R = Math.max(W, H) * .6;
+    x.globalCompositeOperation = t < 3 ? 'lighter' : 'source-over';
+    bits.forEach((b, i) => {
+      const tx = env.x + b.x * k, ty = env.y + b.y * k, arm = i % 4 * TAU / 4;
+      const at = tt => { const m = ease((tt - b.d * 2) / 2.4), an = arm + b.sy * 1.4 + b.sx * 5 + tt * 2.6 * (1.2 - b.sx), r = (.06 + b.sx) * R * Math.min(1, tt);
+        return [lerp(cx + Math.cos(an) * r, tx, m), lerp(cy + Math.sin(an) * r * .6, ty, m), m]; };
+      const [px, py, m] = at(t), col = m > .7 ? b.col : ['#ff4f78', '#ffd9a0', '#f4eee2', '#c0264c'][i % 4];
+      x.fillStyle = col; x.globalAlpha = 1; const z = 2 + m * (9 * k - 1);
+      x.fillRect(px, py, z, z);
+      if (m < .9) for (let j = 1; j < 3; j++) { const q = at(t - j * .045); x.globalAlpha = .35 / j; x.fillRect(q[0], q[1], 2, 2); }
+    });
+    x.globalCompositeOperation = 'source-over'; x.globalAlpha = 1;
+    if (t > 3) { drawEnvelope(0, 0, ease((t - 3) / .5), 0, 0); ring(cx, cy, (t - 3) / .9); }
+    if (t >= 4) { go('SEALED'); placeHit(); $('hint').textContent = C.openingPrompt; }
+  } else if (state === 'SEALED') {
+    drawEnvelope(0, 0, 1, 0, 0); $('hint').className = 'on';
+    if (t > 3) open();
+  } else if (state === 'OPENING') {
+    cue(.35, () => { noise(.18, 1800, 600, .7); tone(90, .3, .25); }); cue(.8, () => noise(1.1, 500, 3000, .25)); cue(2, () => noise(1.2, 3000, 900, .2));
+    const settle = ease((t - 3.1) / 1.2), rise = ease((t - 2) / 1.1);
+    if (settle < 1) drawEnvelope((t - .8) / 1.2, rise, 1 - settle, settle * H * .45, t);
+    if (settle > 0) {
+      const from = { x: env.x + env.w * .06, y: env.y - env.h * .57, w: env.w * .88, h: env.h * .88 }, p = {};
+      for (const key in from) p[key] = lerp(from[key], paper[key], settle);
+      x.globalAlpha = clamp(settle * 4); drawPaper(p, null); x.globalAlpha = 1;
+    }
+    if (t >= 4.3) { go('LETTER'); $('sr').textContent = full; }
+  } else if (state === 'LETTER') {
+    drawPaper(paper, time);
+    const n = text.times.flat().filter(v => v <= time).length;
+    if (n > typedCount) { typedCount = n; if (n % 2) tone(1300 + Math.random() * 500, .045, .025, 0, 'triangle'); }
+    if (time >= text.end && $('next').hidden) $('next').hidden = false;
+  } else {
+    if (state === 'DISSOLVING') {
+      if (t < 1.2) { x.globalAlpha = 1 - ease(t / 1.2); drawPaper(paper, text.end + 1); x.globalAlpha = 1; }
+      drawRose(t);
+      if (t > 1.5) { state = 'ROSE_GROWING'; }
+    } else drawRose(t);
+    cue(.01, () => noise(5, 300, 3500, .15)); cue(3, () => chime([440, 554, 659])); cue(5, () => chime([587, 740, 880]));
+    const k = Math.min(W * .95 / 340, (H - 130) / 560), ox = W / 2 - 200 * k, oy = (H - 130 - 600 * k) / 2 + 10;
+    ring(W / 2, oy + 160 * k, (t - 6.4) / 1.4);
+    if (t > 6) { x.fillStyle = '#fff1d0';
+      for (let i = 0; i < 70; i++) { const q = parts[i * 131 % parts.length], a = Math.max(0, Math.sin(now / 350 + q.ph * 3)) ** 8, z = 1 + a * 3;
+        x.globalAlpha = a * clamp(t - 6); x.fillRect(ox + q.x * k - z / 2, oy + q.y * k, z, 1); x.fillRect(ox + q.x * k, oy + q.y * k - z / 2, 1, z); }
+      x.globalAlpha = 1; }
+    if (state === 'ROSE_GROWING' && t > 7.8) { state = 'ROSE'; chime([523, 659, 784, 1047, 1319]); $('caption').className = 'on'; $('replay').hidden = false; }
+  }
+  prev = t;
+  requestAnimationFrame(frame);
+}
+addEventListener('resize', () => { layout(); placeHit(); roseCache = null; });
+document.addEventListener('visibilitychange', () => { last = 0; });
+layout(); reset(); requestAnimationFrame(frame);
+})();
+</script>
 </body>
 </html>
